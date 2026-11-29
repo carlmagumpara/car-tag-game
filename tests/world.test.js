@@ -57,3 +57,16 @@ test('spawn points stay on the central road and match the server slots', () => {
     assert.deepEqual(points[index], spawnFor(index))
   }
 })
+
+test('early spawn slots are far apart but centred in the view', () => {
+  const points = getSpawnPoints(12)
+  const centerX = WORLD.width / 2
+  // The first pair straddles the map centre, 240px apart.
+  assert.equal(points[0].x, centerX - 120)
+  assert.equal(points[1].x, centerX + 120)
+  assert.equal(points[1].x - points[0].x, 240)
+  // Later drivers fill in outward, so small rooms stay near the middle.
+  assert.ok(points[2].x < points[0].x)
+  assert.ok(points[3].x > points[1].x)
+  assert.ok(Math.abs(points[0].x - centerX) < Math.abs(points[4].x - centerX))
+})

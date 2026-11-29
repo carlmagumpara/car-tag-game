@@ -41,6 +41,9 @@ mode in the mode picker:
   two drivers are connected, a 3-second countdown starts the first 90-second round automatically.
   After that, a driver must press **READY** to confirm the next round; READY/cancel also stops or
   re-arms a running countdown. Newcomers may join mid-round.
+- **Starting positions:** drivers spawn on the central road, spread 240px apart in symmetric pairs
+  around the map centre, so even a small room starts far apart with every car in the center of the
+  view. Later drivers fill in outward. This applies to You vs AI too.
 - **You vs AI:** click **Play vs AI**, then click **READY** in the HUD. The rival stays parked until
   you ready up, then readies up with you, a 3-second countdown runs, and the 90-second round starts.
   Cancelling READY parks it again, and every rematch needs another READY.

@@ -250,12 +250,20 @@ export function isOnRoad(x, y) {
 }
 
 // Spawn points lie on the central east-west road so nobody starts in a wall.
-export function getSpawnPoints(count = 16) {
+// Slots expand from the map centre in symmetric pairs: the first drivers start
+// far apart (240px) yet near the middle of the view, and later drivers fill in
+// outward. Keep the spacing and layout in sync with server/src/players.js.
+const SPAWN_SPACING = 240
+
+export function getSpawnPoints(count = 12) {
   const centerX = world.width / 2
   const centerY = Math.round(world.height / (2 * WORLD.grid)) * WORLD.grid
-  return Array.from({ length: count }, (_, i) => ({
-    x: centerX + (i - (count - 1) / 2) * 72,
-    y: centerY,
-    angle: i % 2 === 0 ? 0 : Math.PI,
-  }))
+  return Array.from({ length: count }, (_, index) => {
+    const offset = (index % 2 === 0 ? -1 : 1) * (Math.floor(index / 2) + 0.5)
+    return {
+      x: centerX + offset * SPAWN_SPACING,
+      y: centerY,
+      angle: index % 2 === 0 ? 0 : Math.PI,
+    }
+  })
 }

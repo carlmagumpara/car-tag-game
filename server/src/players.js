@@ -56,11 +56,16 @@ export function generatePlayerName(taken = []) {
   return `Driver ${Math.floor(Math.random() * 100000)}`
 }
 
+// Mirrors src/features/car-game/game/world.js getSpawnPoints. Keep in sync:
+// slots expand from the map centre in symmetric pairs, 240px apart.
+const SPAWN_SPACING = 240
+
 export function spawnFor(index) {
   const centerY = Math.round(2560 / (2 * 320)) * 320
   const slot = index % 12
+  const offset = (slot % 2 === 0 ? -1 : 1) * (Math.floor(slot / 2) + 0.5)
   return {
-    x: 3200 / 2 + (slot - 5.5) * 72,
+    x: 3200 / 2 + offset * SPAWN_SPACING,
     y: centerY,
     angle: slot % 2 === 0 ? 0 : Math.PI,
   }
