@@ -27,11 +27,16 @@ import {
 import { normalizeVoiceSignal, normalizeVoiceState } from './voice.js'
 import { createRateLimiter, SERVER_BOUNDS, validateMove } from './validation.js'
 
-// Builds the game server without calling listen(), so the same code can run as
-// a standalone Node process or as the default export of a Vercel Function.
+// Builds the game server without calling listen(), so it can be embedded in a
+// standalone Node process or a test harness. When staticDir is set, the built
+// frontend is served from the same origin as Socket.IO.
 // Every connected game lives in its own room; events and broadcasts are scoped
 // to that room so separate shareable links never see each other.
-export function createGameServer({ socketPath = config.socketPath, healthPath = '/health' } = {}) {
+export function createGameServer({
+  socketPath = config.socketPath,
+  healthPath = '/health',
+  staticDir = config.staticDir,
+} = {}) {
   const rooms = new RoomManager({
     maxPlayers: config.maxPlayers,
     roundSeconds: config.roundSeconds,
@@ -117,9 +122,15 @@ export function createGameServer({ socketPath = config.socketPath, healthPath = 
     })
   })
 
-  app.get('/', (_request, response) => {
-    response.type('text/plain').send('Neon Drive multiplayer server')
-  })
+  if (staticDir) {
+    // Hash routing only needs index.html at the root; Vite's hashed assets are
+    // served by the same middleware. Health and Socket.IO are matched first.
+    app.use(express.static(staticDir, { index: 'index.html' }))
+  } else {
+    app.get('/', (_request, response) => {
+      response.type('text/plain').send('Neon Drive multiplayer server')
+    })
+  }
 
   const httpServer = createServer(app)
   const io = new Server(httpServer, {

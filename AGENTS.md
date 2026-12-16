@@ -36,8 +36,9 @@ and the driver holding "it" when the 90-second timer expires loses.
   calls multiplayer code; see §5 and §11.
 - There are **no user accounts, logins, tokens, or persistent profiles** (see §7).
 
-Deployment targets in this repo: Vercel (static site + Socket.IO function at `/api/game`),
-GitHub Pages (frontend only, via GitHub Actions), and a standalone Node/Docker server.
+Deployment targets in this repo: the root Docker image (built frontend + Socket.IO server on
+one origin), GitHub Pages (frontend only, via GitHub Actions), and a standalone Node server
+(with the API-only `server/Dockerfile`).
 
 ### Source-of-truth map
 
@@ -46,7 +47,7 @@ GitHub Pages (frontend only, via GitHub Actions), and a standalone Node/Docker s
 | Product behavior, controls, deployment, troubleshooting | `README.md` |
 | Runtime behavior and protocol details | `src/` and `server/src/` code |
 | Configuration knobs and defaults | `.env.example`, `server/.env.example`, `server/src/config.js` |
-| Build/route/deploy wiring | `vite.config.js`, `vercel.json`, `api/game.js`, `.github/workflows/deploy.yml` |
+| Build/route/deploy wiring | `vite.config.js`, `Dockerfile`, `compose.yaml`, `server/Dockerfile`, `.github/workflows/deploy.yml` |
 | Agent workflow and boundaries | this file |
 
 ---
@@ -58,12 +59,14 @@ car-game/                          git repo, branch `main`, ESM ("type": "module
 ├── AGENTS.md                      this operating guide
 ├── README.md                      comprehensive product/deployment doc
 ├── index.html                     single HTML entry, `<html class="dark">`, hash-routed app
-├── package.json                   frontend scripts + server deps needed by Vercel Function
+├── package.json                   frontend scripts and browser dependencies only
 ├── package-lock.json
 ├── vite.config.js                 base: VITE_BASE_PATH || './'; dev server 0.0.0.0:5173
 ├── tailwind.config.js             darkMode 'class', extended font/animation theme
 ├── postcss.config.js              tailwindcss + autoprefixer
-├── vercel.json                    Vite framework, dist output, api/game.js maxDuration 300
+├── Dockerfile                     full-stack image: Vite build + Node server on one origin
+├── compose.yaml                   single-service Docker Compose setup
+├── .dockerignore                  excludes env files, deps, builds and scratch folders
 ├── .env.example / .env.local      frontend build-time VITE_* settings (gitignored except example)
 ├── .gitignore                     ignores node_modules, dist, .env*, and _plans/_docs/_runbooks/_tmp
 │
@@ -125,8 +128,6 @@ car-game/                          git repo, branch `main`, ESM ("type": "module
 │   │   └── validation.js          PURE movement validation + rate limiter + server bounds
 │   └── test/                      node:test suites for players/rooms/round/tag/validation
 │
-├── api/game.js                    Vercel Function default export = httpServer from factory
-│                                  socketPath '/api/game', healthPath '/api/game'
 ├── tests/                         node:test suites for frontend game modules + live room/chat/voice integration
 │
 ├── .github/workflows/deploy.yml   GitHub Pages build/deploy on push to main
@@ -169,9 +170,9 @@ never sends map data.
 | Tests | Node built-in `node:test` + `node:assert/strict` — **no Jest/Vitest/chai** |
 | Node | `"type": "module"` everywhere; server `engines.node >= 20`; CI uses Node 22; local dev verified on Node 24 |
 
-Root `package.json` also declares `express`, `socket.io`, and `dotenv` because Vercel installs
-root dependencies for Functions; `server/package.json` keeps an independent copy for standalone
-deploys. Do not remove either set without checking both deployment paths.
+Root `package.json` holds only frontend dependencies and scripts; `server/package.json` keeps
+its independent Express/Socket.IO/dotenv dependency set for standalone and Docker deploys.
+Do not merge the two packages without checking both deployment paths.
 
 Useful scripts (from root unless noted):
 
@@ -291,7 +292,7 @@ Rules:
 - `game:state` broadcasts are deduplicated by `roundSignature` and sent on transitions plus
   once per countdown second — not on every 20 Hz tick.
 - Do not introduce a database or shared store without explicit approval; the documented design
-  is single-instance in-memory state (and the Vercel multi-instance limitation is acknowledged).
+  is single-instance in-memory state (so Docker runs one game-server replica).
 
 ---
 
@@ -338,8 +339,8 @@ expiry for the shield. IDs and names are server-generated.
 - `getSocketConfig()` in `src/features/car-game/game/socket-config.js` reads
   `VITE_GAME_SERVER_URL` (fallback: same origin in PROD, `http://localhost:3001` in dev),
   `VITE_GAME_SOCKET_PATH` (default `/socket.io`), and `VITE_GAME_TRANSPORTS` (default
-  `websocket,polling`). On Vercel these must be `/api/game` and `websocket` because Vercel
-  Functions only upgrade WebSockets.
+  `websocket,polling`). The all-in-one Docker image builds with an empty server URL so the
+  browser connects to its own origin.
 - Every listener registered in `useMultiplayer` is removed in the effect cleanup; keep the
   `disposed` guard when adding events. Movement uses `socket.connected` checks in
   `sendMove`/`sendReady`.
@@ -359,11 +360,11 @@ expiry for the shield. IDs and names are server-generated.
 1. Update `server/src/create-game-server.js` (and the relevant pure module if it is game logic).
 2. Update `src/features/car-game/hooks/useMultiplayer.js` and any consuming component.
 3. Update the protocol table in `README.md` and add/adjust tests on both sides.
-4. Re-check `api/game.js` path assumptions if the socket path or health path changes.
+4. Re-check the Docker same-origin serving path and client socket config if the socket path or health path changes.
 
-Health endpoints: standalone `GET /health` returns `{ status, players, rooms, roomIds,
-uptimeSeconds }`; on Vercel the same handler is served at `GET /api/game` (the exact function
-route — `/api/game/health` is **not** routed).
+Health endpoint: `GET /health` returns `{ status, players, rooms, roomIds, uptimeSeconds }`.
+In the full-stack Docker image the built frontend is served from `STATIC_DIR` on the same
+origin; without it the API-only server responds with plain text at `GET /`.
 
 ---
 
@@ -388,7 +389,7 @@ route — `/api/game/health` is **not** routed).
     no wildcards) with methods `GET`/`POST`.
   - Rate limiting and malformed-packet disconnects are the only abuse controls.
 - Configuration hygiene: `VITE_*` values are public and embedded in the client bundle — never
-  put secrets there. Backend-only values belong in `server/.env` / Vercel server env vars.
+  put secrets there. Backend-only values belong in `server/.env` or Docker/container env vars.
   `.env` files are gitignored; only `.env.example` files are committed.
 - Chat and voice inherit the same openness: anyone with the code can read/send messages and join
   voice. There is no moderation, blocking, or recording. Chat text is escaped by React on display;
@@ -421,7 +422,7 @@ route — `/api/game/health` is **not** routed).
   npm run build           # production build must succeed
   ```
 - Manual verification lives in `_tmp/*.mjs` scratch Playwright scripts (two isolated browser
-  contexts, tag checks, reconnect checks, Vercel-function emulation). They are gitignored,
+  contexts, tag checks, reconnect checks, Docker smoke checks). They are gitignored,
   require local browser paths, and are **not** part of automated CI — run them only on request.
 - The manual checklist in `README.md` §7 is the reference for full end-to-end verification.
 
@@ -448,14 +449,14 @@ route — `/api/game/health` is **not** routed).
 6. **Git:** work on `main` unless asked to branch; existing commit subjects are short lowercase
    summaries (e.g. `rooms added`, `timer added`). Keep diffs focused and avoid unrelated churn.
 7. **Deployment:**
-   - Vercel: `vercel.json` drives the Vite build; set `VITE_GAME_SOCKET_PATH=/api/game`,
-     `VITE_GAME_TRANSPORTS=websocket`, `CLIENT_ORIGINS`, and optionally `VITE_GAME_SERVER_URL`
-     (empty = same origin). Fluid Compute must be enabled. Rooms are per-instance in memory;
-     two players on different instances will not see each other (documented limitation).
+   - Docker (full stack): `docker compose up --build`. The root image builds the Vite app and
+     serves it with Socket.IO on port `3001` (same origin, `STATIC_DIR=/app/public`); health is
+     `/health`. Set `CLIENT_ORIGINS` for a public origin and run one game-server replica because
+     rooms are in memory.
    - GitHub Pages: push to `main`; `.github/workflows/deploy.yml` requires the repository
      variable `VITE_GAME_SERVER_URL` and builds with relative base `./` + hash routing.
-   - Standalone: `npm start` from `server/` or build `server/Dockerfile`; set `CLIENT_ORIGINS`
-     and let the platform inject `PORT`.
+   - Standalone API: `npm start` from `server/` or build `server/Dockerfile`; set
+     `CLIENT_ORIGINS` and let the platform inject `PORT`.
    - Never deploy or change production configuration without explicit user confirmation.
 
 ---
@@ -467,7 +468,7 @@ route — `/api/game/health` is **not** routed).
 - Infer conventions from nearby code before writing; keep style and structure consistent.
 - Keep game logic pure and testable; keep React state minimal and the render loop allocation-free.
 - Preserve the deliberate frontend/server duplication and update both sides in the same change.
-- Preserve hash routing, relative Vite base, and the exact `/api/game` path assumptions.
+- Preserve hash routing, relative Vite base, and the same-origin `/socket.io` + `/health` routes.
 - Update `README.md` when behavior, protocol, env vars, or deployment steps change.
 - Run the full test suite and build before declaring a task complete; report what you verified.
 - Ask when a requested change could break protocol compatibility with existing clients.
@@ -497,8 +498,8 @@ route — `/api/game/health` is **not** routed).
   so a modified client can teleport within bounds or clip through buildings. Tag state *is*
   authoritative.
 - Cars do not collide with each other (tag uses proximity); remote cars have no drift flag.
-- In-memory state means restarts clear rooms; on Vercel rooms are isolated per function
-  instance and sockets close at the 300 s function duration (the client reconnects).
+- In-memory state means restarts clear rooms; running multiple server instances also isolates
+  rooms per instance, so deploy a single game-server replica (including one Docker container).
 - Rooms are open to anyone with the code; spawn slots repeat after 12 players.
 - A driver who disconnects mid-round cannot rejoin until that round ends, because reconnecting is
   a new join and the server refuses newcomers while `phase === 'playing'`.
@@ -529,7 +530,7 @@ route — `/api/game/health` is **not** routed).
   `npm run test:all` and a two-window local smoke test."
 - **Change the protocol:** "We need to add/change a Socket.IO event. List every affected location
   (`create-game-server.js`, `useMultiplayer.js`, consumers, README §4, both test suites,
-  `api/game.js` path assumptions) before editing, then implement them together."
+  Docker same-origin serving) before editing, then implement them together."
 - **Chat/voice changes:** "Update room chat or WebRTC voice while keeping chat ephemeral, the
   server as signaling-only for voice, and all media/mic state in refs. Mirror the 240-character
   limit across both `chat.js` files, keep signaling relay room-scoped to opted-in peers, and add

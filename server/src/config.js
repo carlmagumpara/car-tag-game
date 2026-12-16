@@ -11,14 +11,15 @@ const origins = (process.env.CLIENT_ORIGINS || 'http://localhost:5173')
 
 export const config = Object.freeze({
   port: Number(process.env.PORT) || 3001,
+  // Optional built frontend directory served from the same origin. Docker sets
+  // this to /app/public; standalone API-only servers leave it unset.
+  staticDir: process.env.STATIC_DIR || null,
   clientOrigins: origins,
   maxPlayers: Math.min(Math.max(Number(process.env.MAX_PLAYERS) || 40, 2), 200),
   // Cap on simultaneous rooms so a public server cannot be filled with empty
   // lobbies. Existing rooms can always be joined, even at the cap.
   maxRooms: Math.min(Math.max(Number(process.env.MAX_ROOMS) || 200, 1), 1000),
   tickMs: 50, // 20Hz state broadcast; clients send at most 20Hz each.
-  // Vercel Functions receive the full /api/game path, so the function entry
-  // overrides this with '/api/game'. Standalone servers use the default.
   socketPath: process.env.SOCKET_IO_PATH || '/socket.io',
   tagRadius: Math.min(Math.max(Number(process.env.TAG_RADIUS) || 38, 20), 80),
   // Global gate between transfers: one collision can only pass "it" once, and

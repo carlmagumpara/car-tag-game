@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { io } from 'socket.io-client'
 import { createGameServer } from '../server/src/create-game-server.js'
@@ -320,4 +323,27 @@ test('a finished round waits for READY instead of arming the next countdown', as
   const countdown = waitForPhase(a, 'countdown', 3000)
   a.emit('player:ready', { ready: true })
   assert.equal((await countdown).phase, 'countdown')
+})
+
+test('staticDir serves the built frontend alongside the health check', async () => {
+  const staticDir = await mkdtemp(join(tmpdir(), 'neon-drive-static-'))
+  await writeFile(join(staticDir, 'index.html'), '<!doctype html><title>Neon Drive</title>')
+  const server = createGameServer({ staticDir })
+  await new Promise((resolve) => server.httpServer.listen(0, '127.0.0.1', resolve))
+  const baseUrl = `http://127.0.0.1:${server.httpServer.address().port}`
+  try {
+    const [page, health] = await Promise.all([
+      fetch(`${baseUrl}/`),
+      fetch(`${baseUrl}/health`),
+    ])
+    assert.equal(page.status, 200)
+    assert.match(await page.text(), /Neon Drive/)
+    assert.equal(health.status, 200)
+    assert.equal((await health.json()).status, 'ok')
+  } finally {
+    const closed = new Promise((resolve) => server.httpServer.once('close', resolve))
+    server.close()
+    await Promise.race([closed, sleep(1000)])
+    await rm(staticDir, { recursive: true, force: true })
+  }
 })

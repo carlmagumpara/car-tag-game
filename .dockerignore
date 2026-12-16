@@ -1,0 +1,17 @@
+.git
+.gitignore
+node_modules
+dist
+.env
+.env.*
+server/node_modules
+server/.env
+server/.env.*
+_plans
+_docs
+_runbooks
+_tmp
+.playwright-mcp
+*.log
+README.md
+AGENTS.md

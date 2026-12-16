@@ -13,5 +13,6 @@ process.on('SIGTERM', shutdown)
 
 httpServer.listen(config.port, () => {
   console.log(`Neon Drive server listening on port ${config.port}`)
+  if (config.staticDir) console.log(`Serving frontend from ${config.staticDir}`)
   console.log(`Allowed origins: ${config.clientOrigins.join(', ')}`)
 })

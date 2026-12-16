@@ -18,8 +18,9 @@ second player or game server, and it never opens a Socket.IO connection.
 
 - **Frontend:** React 19, Vite 8, Tailwind CSS 3, HTML Canvas, Socket.IO Client. JavaScript/JSX only.
 - **Backend:** Express 5, Socket.IO 4, in-memory player state.
-- **Deployment:** Vercel hosts both the static frontend and the Socket.IO function; the
-  GitHub Pages workflow and standalone Node server are also kept for other hosts.
+- **Deployment:** the root Docker image serves the built frontend and Socket.IO server from
+  one origin. GitHub Pages (frontend only) and a standalone Node server remain available for
+  split deployments.
 
 ---
 
@@ -183,9 +184,8 @@ src/
     game/interpolation.js              remote snapshot buffering (pure)
     game/renderer.js                   Canvas drawing, static city pre-render, cars, lighting, nameplates
     game/socket-config.js              build-time Socket.IO URL/path/transport settings
-api/
-  game.js                              Vercel Function exporting the game server
-vercel.json                            Vercel Vite build + Function duration config
+Dockerfile                             full-stack image: built frontend + game server (same origin)
+compose.yaml                           single-service Docker Compose setup
 server/
   src/index.js                         standalone entry (calls listen())
   src/create-game-server.js            shared server factory with per-room broadcasting
@@ -197,7 +197,7 @@ server/
   src/tag.js                           pure tag rules (contact, cooldown, reassignment)
   src/validation.js                    movement validation + rate limiter (pure)
   src/players.js                       car palette, generated names, spawn slots, store
-  Dockerfile                           standalone container
+  Dockerfile                           API-only container for split deployments
 tests/, server/test/                   node:test suites
 _tmp/                                  scratch verification scripts (gitignored)
 ```
@@ -272,9 +272,8 @@ npm run dev        # http://localhost:5173  -> open /#/game
 Open `http://localhost:5173/` and click **Create a room**; copy the code or **Copy link** from
 the HUD and open that link in a second window to see both cars. A bare `/#/game` URL also works
 — it generates a fresh room code. Local defaults are `http://localhost:3001`, path `/socket.io`
-and both transports; the Vercel variables below only affect deployed builds. Root dependencies
-now also include the server packages (needed by the Vercel Function), though `server/` still has
-its own package.
+and both transports. The frontend bundle has its own dependencies in the root `package.json`;
+the server has an independent package in `server/`. Docker runs both together on one origin.
 
 To try **You vs AI**, click the **You vs AI** mode card on the landing page and then **Play vs
 AI** (or open `/#/ai` directly). It works even if the game server is not running; the rival is
@@ -300,7 +299,9 @@ never put secrets here):
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `VITE_GAME_SERVER_URL` | `http://localhost:3001` | Socket.IO server URL. Use `https://…`/`wss://…` in production. |
+| `VITE_GAME_SERVER_URL` | `http://localhost:3001` in dev; same origin in a production build | Socket.IO server URL. Use `https://…` in split deployments; leave empty for the same-origin Docker image. |
+| `VITE_GAME_SOCKET_PATH` | `/socket.io` | Socket.IO path on the game server. |
+| `VITE_GAME_TRANSPORTS` | `websocket,polling` | Comma-separated Socket.IO transports. |
 | `VITE_BASE_PATH` | `./` | Vite base path. Set `/` for a custom-domain root deployment. |
 | `VITE_VOICE_STUN_URL` | `stun:stun.l.google.com:19302` | Optional public STUN server for WebRTC voice. Not a secret. |
 
@@ -309,6 +310,7 @@ Backend (`server/.env`):
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PORT` | `3001` | Hosting platforms inject their assigned port; honored automatically. |
+| `STATIC_DIR` | *(unset)* | Optional built frontend directory served on the same origin. The root Dockerfile sets `/app/public`; leave unset for an API-only server. |
 | `CLIENT_ORIGINS` | `http://localhost:5173` | Comma-separated explicit origins for Socket.IO CORS. No wildcards. |
 | `MAX_PLAYERS` | `40` | Concurrent player cap per room (clamped to 2–200). |
 | `MAX_ROOMS` | `200` | Simultaneous room cap (clamped to 1–1000); existing rooms can always be joined. |
@@ -464,47 +466,36 @@ portfolio navigation are unaffected. Touch buttons use pointer capture and relea
 
 ## 6. Deployment
 
-### Vercel (frontend + game server together)
+### Docker (frontend + game server together)
 
-Vercel Functions support WebSockets on Fluid Compute, so the Socket.IO server can run as a
-function in the same project as the static site. `vercel.json` selects the Vite build
-(`dist/`) and sets `api/game.js` to a 300 s maximum duration.
+The root `Dockerfile` builds the Vite frontend and packages it with the Node game server. One
+container serves the UI, `/health`, and Socket.IO on port `3001`, so the browser uses a single
+origin with no CORS or `VITE_GAME_SERVER_URL` configuration.
 
-1. Import the repository into Vercel. Framework preset **Vite**; build command and output
-   directory come from `vercel.json` (`npm run build`, `dist`).
-2. Confirm **Fluid Compute** is enabled (Project Settings → Functions). It is the default for
-   projects created after 2025-04-23 and is required for WebSockets.
-3. Add these **Vercel environment variables** (Production and Preview):
+```bash
+docker compose up --build
+# open http://localhost:3001/#/game
+```
 
-   | Variable | Example | Purpose |
-   | --- | --- | --- |
-   | `VITE_GAME_SOCKET_PATH` | `/api/game` | Socket.IO path of the exact function route |
-   | `VITE_GAME_TRANSPORTS` | `websocket` | Vercel only upgrades WebSockets, not long-polling |
-   | `VITE_GAME_SERVER_URL` | *(empty)* | Empty = same deployment origin; or set `https://<project>.vercel.app` |
-   | `CLIENT_ORIGINS` | `https://<project>.vercel.app` | Server-side CORS allowlist; add custom domains too |
-   | `MAX_PLAYERS`, `MAX_ROOMS`, `TAG_RADIUS`, `TAG_COOLDOWN_MS`, `IMMUNITY_MS`, `ROUND_SECONDS`, `RESULT_HOLD_MS`, `COUNTDOWN_MS` | *(optional)* | Same tuning as standalone |
+Or without Compose:
 
-   `VITE_*` values are public build-time settings; `CLIENT_ORIGINS` is server-only.
-4. Deploy. Open `https://<project>.vercel.app/#/game` in two windows to test.
-   Health check: `GET https://<project>.vercel.app/api/game` (the function is served at that
-   exact path; `/api/game/*` subpaths are not routed to it, so the Socket.IO path is `/api/game`
-   itself).
+```bash
+docker build -t neon-drive .
+docker run --rm -p 3001:3001 neon-drive
+```
 
-Important Vercel-specific behavior:
-
-- A WebSocket connection is pinned to the function instance that accepted it and closes when
-  that function reaches `maxDuration` (300 s here). The client already auto-reconnects; after
-  a reconnect the player respawns with a fresh id.
-- New connections can land on **different instances**. Room state is in memory, so a room only
-  lives on the instance that created it: two drivers with the same code can still end up on
-  different instances and not see each other. This is acceptable for a small portfolio demo but
-  does not scale; use Vercel Marketplace Redis (or another shared store / pub-sub) to share room
-  state and presence across instances.
-- The root `package.json` includes `express`, `socket.io` and `dotenv` because Vercel installs
-  root dependencies for Functions; `server/package.json` keeps the standalone copy.
-- Chat and voice signaling use the same room-scoped function, so they are per-instance too.
-  WebRTC audio flows directly between browsers and can continue after the signaling socket
-  closes at `maxDuration`, but reconnecting rebuilds the peer connections.
+- Health check: `GET http://localhost:3001/health`.
+- Backend tuning variables (see §3) can be set in the host environment or a root `.env` file
+  used by Compose, e.g. `MAX_PLAYERS=60`, `ROUND_SECONDS=120`, or `HOST_PORT=8080`.
+- The frontend is built into the image, so public `VITE_*` changes require a rebuild. Pass them
+  as Docker build args when targeting a separate server or custom STUN server, e.g.
+  `docker build --build-arg VITE_GAME_SERVER_URL=https://game.example.com -t neon-drive .`.
+- Run **one** game-server replica. Rooms live in memory inside the container; restarting it
+  clears rooms, and multiple replicas would isolate players into separate room states.
+- For HTTPS/WSS in production, terminate TLS at a reverse proxy and forward both HTTP and
+  WebSocket upgrades to port `3001`. Set `CLIENT_ORIGINS` to the public origin(s).
+- `server/Dockerfile` is the smaller API-only image for split deployments (e.g. GitHub Pages
+  frontend + separately hosted game server).
 
 ### Frontend → GitHub Pages
 
@@ -520,7 +511,7 @@ fall back to `localhost` in production. The Node server is **not** hosted on Git
 
 ### Backend → Node hosting service
 
-- Start command: `npm start` from `server/` (or use `server/Dockerfile`).
+- Start command: `npm start` from `server/` (or use `server/Dockerfile` for an API-only image).
 - The platform's `PORT` is read automatically; bind to `0.0.0.0` (default Node behavior).
 - Set `CLIENT_ORIGINS` to the exact Pages URL, e.g.
   `https://<user>.github.io,http://localhost:5173` (comma-separated, no trailing slash).
@@ -529,6 +520,7 @@ fall back to `localhost` in production. The Node server is **not** hosted on Git
 - Health check path: `GET /health` → `{ "status": "ok", "players": N, "uptimeSeconds": N }`.
   Point the platform's health probe at it.
 - Example (Docker-based host): build `server/Dockerfile`, expose `PORT`, set `CLIENT_ORIGINS`.
+- For a same-origin single-container deployment, use the root `Dockerfile` instead.
 
 ### Troubleshooting
 
@@ -539,9 +531,9 @@ fall back to `localhost` in production. The Node server is **not** hosted on Git
 | Players never see each other | Both clients must use the same server URL; check `/health` and browser console. |
 | Assets 404 on Pages | `VITE_BASE_PATH` should be `./` for a project site, `/` for a custom-domain root. |
 | Build fails in Actions | Repository variable `VITE_GAME_SERVER_URL` must be set. |
-| Vercel game won't connect | `VITE_GAME_SOCKET_PATH=/api/game` (exact path), `VITE_GAME_TRANSPORTS=websocket`, and Fluid Compute enabled. |
-| Vercel health 404 | Use `GET /api/game`; `/api/game/health` is not routed to the function. Check the Functions tab if `/api/game` 404s. |
-| Players with the same code cannot see each other | They may be on different function instances; add Redis/pub-sub for shared room state. |
+| Docker page shows plain text "Neon Drive multiplayer server" | `STATIC_DIR` is unset. Use the root `Dockerfile`, which sets it to `/app/public`. |
+| Docker health check fails | Confirm port `3001` is reachable and `curl http://localhost:3001/health` returns JSON. |
+| Players with the same code cannot see each other | They may be connected to different server instances; run one game-server replica. |
 | "Copy link" gives the wrong room | The code comes from the server's `game:init`; check the HUD shows the same code as the URL. |
 | Room cap reached | Raise `MAX_ROOMS` or wait for empty rooms to expire; existing codes still work. |
 | "A round is already in progress" | No longer returned: drivers can join mid-round and receive the live timer, tagger and shields. |
@@ -560,7 +552,6 @@ npm run server             # then: curl http://localhost:3001/health
 node _tmp/ai-mode-check.mjs        # browser: mode picker, full AI round + restart, multiplayer regression
 node _tmp/integration-check.mjs    # two Socket.IO clients: init/join/move/leave/error/reconnect
 node _tmp/tag-check.mjs            # two clients: contact transfers it, score updates, cooldown
-node _tmp/vercel-function-check.mjs  # api/game.js behind emulated /api/game route, websocket-only
 node _tmp/reconnect-check.mjs      # stop/restart server -> client auto-reconnect
 ```
 
@@ -662,8 +653,8 @@ Manual test checklist:
 - Because physics is client-side, a modified client can still get close enough to tag
   unfairly; authoritative physics would close that gap.
 - In-memory state means a server restart clears every room, its tags and all players. On a
-  multi-instance host (e.g. Vercel), rooms are also isolated per function instance. Because a
-  reconnect is a new join, so a driver who drops mid-round rejoins as a fresh player.
+  multi-instance host, rooms are also isolated per instance, so run one game-server replica.
+  Because a reconnect is a new join, a driver who drops mid-round rejoins as a fresh player.
 - Rooms are open to anyone with the code: there is no password or host control. Chat is ephemeral
   (no history, no delete or moderation) and there is no persistent scoreboard — tag counts reset
   each round and on disconnect.

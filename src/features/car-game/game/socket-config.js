@@ -1,6 +1,6 @@
-// Build-time Socket.IO configuration. Vercel Functions only accept WebSocket
-// upgrades, so production sets VITE_GAME_TRANSPORTS=websocket and points the
-// path at the function route. Local development keeps polling as a fallback.
+// Build-time Socket.IO configuration. Split frontend/backend deployments can
+// override the server URL, path and transports; the default production build
+// talks to its own origin. Local development keeps polling as a fallback.
 
 export function getSocketConfig() {
   const configuredUrl = import.meta.env.VITE_GAME_SERVER_URL

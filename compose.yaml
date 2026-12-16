@@ -1,0 +1,18 @@
+services:
+  game:
+    build:
+      context: .
+    ports:
+      - "${HOST_PORT:-3001}:3001"
+    environment:
+      PORT: 3001
+      CLIENT_ORIGINS: ${CLIENT_ORIGINS:-http://localhost:3001}
+      MAX_PLAYERS: ${MAX_PLAYERS:-40}
+      MAX_ROOMS: ${MAX_ROOMS:-200}
+      TAG_RADIUS: ${TAG_RADIUS:-38}
+      TAG_COOLDOWN_MS: ${TAG_COOLDOWN_MS:-1000}
+      IMMUNITY_MS: ${IMMUNITY_MS:-2000}
+      ROUND_SECONDS: ${ROUND_SECONDS:-90}
+      RESULT_HOLD_MS: ${RESULT_HOLD_MS:-2500}
+      COUNTDOWN_MS: ${COUNTDOWN_MS:-3000}
+    restart: unless-stopped
